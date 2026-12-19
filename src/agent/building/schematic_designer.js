@@ -2,42 +2,43 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Gemini } from '../../models/gemini.js';
 import { compileBlueprintToSchematic } from './schematic_compiler.js';
+import { detectStructurePresetKey } from './structure_presets.js';
 
-const ARCHITECT_SYSTEM_PROMPT = `You are a master Minecraft architect and structural engineer designing bespoke, realistic, highly detailed Minecraft builds—NEVER ugly plain cubes or raw box slop.
-Given the player's build request, first decide the best category:
-- "house": homes, cottages, villas, cabins, mansions, apartments, treehouses.
-- "farm": crop farms, greenhouses, sugarcane/bamboo farms, melon/pumpkin farms, cactus farms, tree orchards, animal barns/pastures, mob grinder towers.
-- "structure": any other building or landmark—towers, watchtowers, wizard towers, castles, bridges, windmills, fountains, lighthouses, temples, shrines, nether portal monuments, warehouses, docks, pavilions, statues, arenas.
+const ARCHITECT_SYSTEM_PROMPT = `You are a master Minecraft sculptor, architect, and redstone/farm engineer. Design genuinely detailed, recognizable, proportional Minecraft builds—NEVER plain cubes, raw plank boxes, or generic watchtowers!
 
-Category rules:
+Step 1 — Classify category:
+- "house": homes, cottages, villas, cabins, mansions, starter bases, huts, treehouses.
+- "farm": crop farms, greenhouses, sugarcane/bamboo/melon/pumpkin/cactus/tree farms, animal barns/pens/stables, mob XP grinders.
+- "structure": statues, titans, knights, dragons, volcanoes, castles, keeps, temples, cathedrals, shrines, pyramids, lighthouses, nether portals, cobblestone generators, bridges, fountains, windmills, gazebos, docks, warehouses, trading halls, watchtowers (ONLY if a tower was actually requested!).
+
+Step 2 — Category rules:
 1. If category === "house":
    - Choose footprint ("L_shape", "T_shape", "stepped_modern", or "rectangle") and roof_type ("gable", "hip", "modern_flat", "pagoda", or "a_frame").
-   - Pick rich, harmonizing Minecraft 1.21+ blocks in palette (foundation, frame, wall, wall_accent, floor, floor_upper, roof_stairs, roof_slab, roof_block, window, shutter, door, fence, light, chimney, carpet, bed).
-   - Set width 9..17, depth 9..15, stories 1 or 2, story_height 4 or 5, has_porch, has_chimney, has_balcony, has_garden.
-   - Optionally add creative exterior/rooftop features in custom_ops.
+   - Set rich harmonizing palette blocks, width 9..17, depth 9..15, stories 1 or 2, story_height 4 or 5, has_porch, has_chimney, has_balcony, has_garden.
 
 2. If category === "farm":
-   - Choose farm_type from: "crop_farm", "greenhouse", "sugarcane_farm", "bamboo_farm", "melon_pumpkin_farm", "animal_barn", "cactus_farm", "tree_farm", "mob_farm".
-   - Specify crop (e.g. "wheat", "carrots", "potatoes", "beetroots", "mixed") and harmonizing palette (foundation, frame, fence, light).
-   - Optionally add custom_ops for extra silos, paths, or waterwheels.
+   - Choose farm_type: "crop_farm", "greenhouse", "sugarcane_farm", "bamboo_farm", "melon_pumpkin_farm", "animal_barn", "cactus_farm", "tree_farm", or "mob_farm".
+   - (For a cobblestone/stone generator farm, use category "structure" with structure_type "cobblestone_generator"!)
 
 3. If category === "structure":
-   - Design the ENTIRE structure creatively in local coordinates (x: 0..24, y: 0..32, z: 0..24; ground level y=0) using the "ops" array (12 to 60 expressive geometric operations)!
-   - EVERY op MUST specify ALL required integer coordinates (NEVER omit y1, y2, cx, cz, or height; structures must connect continuously from y=0 upward with no floating disconnected layers!).
-   - Available ops:
-     * {"op":"fill","x1":0,"y1":0,"z1":0,"x2":10,"y2":0,"z2":10,"block":"stone_bricks"}
-     * {"op":"hollow","x1":1,"y1":1,"z1":1,"x2":9,"y2":6,"z2":9,"block":"stone_bricks"}
-     * {"op":"wall_ring","x1":1,"y1":10,"z1":1,"x2":9,"y2":11,"z2":9,"block":"stone_bricks","crenellated":true}
-     * {"op":"cylinder","cx":6,"cz":6,"y1":0,"y2":14,"radius":4,"block":"stone_bricks","hollow":true}
-     * {"op":"cone","cx":6,"cz":6,"y1":15,"radius":5,"height":6,"block":"deepslate_tile_stairs","hollow":true}
-     * {"op":"dome","cx":6,"cz":6,"y1":12,"radius":4,"height":4,"block":"purple_stained_glass","hollow":true}
-     * {"op":"arch","x1":2,"y1":0,"z1":2,"x2":14,"y2":4,"z2":6,"axis":"x","block":"stone_bricks"}
-     * {"op":"roof_gable","x1":0,"y1":6,"z1":0,"x2":10,"z2":10,"stairs":"spruce_stairs","slab":"spruce_slab","wall":"oak_planks"}
-     * {"op":"spiral_stairs","cx":6,"cz":6,"y1":1,"y2":13,"radius":2,"block":"oak_slab"}
-     * {"op":"stairs_run","x1":5,"y1":1,"z1":10,"dx":0,"dy":1,"dz":-1,"count":5,"block":"stone_brick_stairs[facing=north]"}
-     * {"op":"line","x1":6,"y1":8,"z1":10,"x2":6,"y2":14,"z2":10,"block":"spruce_fence"}
-     * {"op":"set","x1":6,"y1":1,"z1":10,"block":"spruce_door[facing=north,half=lower]"} (and set y1+1 with half=upper!)
-   - Always include ground base (y1=0), structural walls/cylinders spanning full height (e.g. y1=1..14), windows/slits, entrance door, interior stairs/ladders, lighting (lantern/sea_lantern), and roof/crown.
+   - ALWAYS set "structure_type" to the closest exact match: "statue", "dragon", "volcano", "castle", "temple", "pyramid", "lighthouse", "portal", "cobblestone_generator", "gazebo", "dock", "warehouse", "bridge", "fountain", "windmill", "watchtower", or "monument".
+   - For iconic subjects (statue, dragon, volcano, castle, temple, pyramid, lighthouse, portal, cobblestone_generator), you may set "prefer_preset": true with a creative "title", "style", and "palette"—OR supply 15..50 COMPLETE "ops" where EVERY op specifies integer y1 AND block (and y2/height/cx/cz/radius/rx/ry/rz)!
+   - NEVER omit y1 or y2 on cylinder/cone/dome/tapered_cylinder/spiral_stairs! Keep all parts continuously connected from y=0 upward (no floating gaps!).
+   - Available expressive 3D ops (use mirror_x: true with mirror_axis_x: 12 for left/right symmetry!):
+     * {"op":"fill","x1":6,"y1":0,"z1":6,"x2":18,"y2":1,"z2":18,"block":"polished_andesite"}
+     * {"op":"hollow","x1":6,"y1":1,"z1":4,"x2":16,"y2":12,"z2":12,"block":"stone_bricks"}
+     * {"op":"wall_ring","x1":1,"y1":1,"z1":1,"x2":21,"y2":7,"z2":21,"block":"stone_bricks","crenellated":true}
+     * {"op":"cylinder","cx":12,"cz":12,"y1":0,"y2":14,"radius":4,"block":"stone_bricks","hollow":true}
+     * {"op":"tapered_cylinder","cx":12,"cz":12,"y1":2,"y2":18,"r_bottom":5,"r_top":2,"block":"smooth_sandstone","hollow":false}
+     * {"op":"ellipsoid","cx":12,"cy":10,"cz":12,"y1":7,"rx":3,"ry":3,"rz":5,"block":"obsidian","hollow":false}
+     * {"op":"tube","x1":8,"y1":14,"z1":10,"x2":4,"y2":22,"z2":8,"radius":1,"block":"obsidian","mirror_x":true,"mirror_axis_x":12}
+     * {"op":"volcano_mound","cx":14,"cz":14,"y1":0,"radius":13,"height":19,"crater_radius":4,"block":"basalt","rim_block":"obsidian","lava_block":"lava"}
+     * {"op":"cone","cx":12,"cz":12,"y1":15,"radius":5,"height":6,"block":"deepslate_tile_stairs","hollow":true}
+     * {"op":"dome","cx":12,"cz":12,"y1":12,"radius":4,"height":4,"block":"glass","hollow":true}
+     * {"op":"arch","x1":2,"y1":0,"z1":2,"x2":14,"y2":6,"z2":6,"axis":"x","block":"stone_bricks"}
+     * {"op":"spiral_stairs","cx":12,"cz":12,"y1":1,"y2":13,"radius":2,"block":"oak_slab"}
+     * {"op":"line","x1":12,"y1":10,"z1":12,"x2":12,"y2":22,"z2":12,"block":"gold_block"}
+     * {"op":"set","x1":12,"y1":20,"z1":12,"block":"sea_lantern"}
 
 Return ONLY valid JSON matching the schema—no markdown fences or commentary.`;
 
@@ -46,7 +47,11 @@ const GEOM_OP_SCHEMA = {
     properties: {
         op: {
             type: 'string',
-            enum: ['fill', 'hollow', 'wall_ring', 'cylinder', 'cone', 'dome', 'arch', 'roof_gable', 'spiral_stairs', 'stairs_run', 'line', 'pillar', 'set'],
+            enum: [
+                'fill', 'hollow', 'wall_ring', 'cylinder', 'tapered_cylinder',
+                'ellipsoid', 'sphere', 'tube', 'volcano_mound', 'cone', 'dome',
+                'arch', 'roof_gable', 'spiral_stairs', 'stairs_run', 'line', 'pillar', 'set',
+            ],
         },
         x1: { type: 'integer' },
         y1: { type: 'integer' },
@@ -55,22 +60,33 @@ const GEOM_OP_SCHEMA = {
         y2: { type: 'integer' },
         z2: { type: 'integer' },
         cx: { type: 'integer' },
+        cy: { type: 'integer' },
         cz: { type: 'integer' },
-        radius: { type: 'integer' },
+        rx: { type: 'number' },
+        ry: { type: 'number' },
+        rz: { type: 'number' },
+        r_bottom: { type: 'number' },
+        r_top: { type: 'number' },
+        radius: { type: 'number' },
+        crater_radius: { type: 'number' },
         height: { type: 'integer' },
         hollow: { type: 'boolean' },
         crenellated: { type: 'boolean' },
+        mirror_x: { type: 'boolean' },
+        mirror_axis_x: { type: 'integer' },
         axis: { type: 'string', enum: ['x', 'z'] },
         dx: { type: 'integer' },
         dy: { type: 'integer' },
         dz: { type: 'integer' },
         count: { type: 'integer' },
         block: { type: 'string' },
+        rim_block: { type: 'string' },
+        lava_block: { type: 'string' },
         stairs: { type: 'string' },
         slab: { type: 'string' },
         wall: { type: 'string' },
     },
-    required: ['op'],
+    required: ['op', 'y1', 'block'],
 };
 
 const BLUEPRINT_SCHEMA = {
@@ -99,7 +115,15 @@ const BLUEPRINT_SCHEMA = {
         },
         crop: { type: 'string' },
         // Structure fields
-        structure_type: { type: 'string' },
+        structure_type: {
+            type: 'string',
+            enum: [
+                'statue', 'dragon', 'volcano', 'castle', 'temple', 'pyramid',
+                'lighthouse', 'portal', 'cobblestone_generator', 'gazebo', 'dock',
+                'warehouse', 'bridge', 'fountain', 'windmill', 'watchtower', 'monument', 'custom',
+            ],
+        },
+        prefer_preset: { type: 'boolean' },
         ops: { type: 'array', items: GEOM_OP_SCHEMA },
         palette: {
             type: 'object',
@@ -139,7 +163,19 @@ function parseJsonLoose(raw) {
 function heuristicBlueprintFromPrompt(prompt, context = {}) {
     const p = String(prompt || '').toLowerCase();
 
-    // 1. Detect Farm requests
+    // 1. Detect Cobblestone/Stone Generator first (it's a working structure, not a crop farm)
+    if (/cobble(?:stone)?\s*(?:gen|generator|farm|works|factory|forge)|stone\s*(?:gen|generator|forge|processing|factory)/.test(p)) {
+        return {
+            category: 'structure',
+            title: prompt ? String(prompt).slice(0, 60) : 'Cobblestone Generator',
+            style: 'cobblestone_generator',
+            structure_type: 'cobblestone_generator',
+            prefer_preset: true,
+            entrance_side: context.preferredEntrance || 'south',
+        };
+    }
+
+    // 2. Detect Farm requests
     if (/\bfarm\b|greenhouse|crop|wheat|carrot|potato|beetroot|sugarcane|sugar cane|cane|bamboo|melon|pumpkin|cactus|barn|pasture|\bpen\b|coop|stable|orchard|mob grinder|mob tower|spawner|grinder|\bxp\b|iron farm|gold farm|creeper farm|slime farm|wool farm|kelp farm|berry farm/.test(p)) {
         let farm_type = 'crop_farm';
         let crop = 'mixed';
@@ -167,17 +203,15 @@ function heuristicBlueprintFromPrompt(prompt, context = {}) {
         };
     }
 
-    // 2. Detect Structure requests (non-house)
-    if (/tower|castle|keep|fort|citadel|wall|gate|bridge|windmill|\bmill\b|fountain|temple|shrine|chapel|cathedral|church|statue|obelisk|lighthouse|pyramid|portal|dock|pier|harbor|warehouse|storage room|trading hall|gazebo|pavilion|monument|arch|archway|arena|\bwell\b|silo/.test(p)) {
-        let structure_type = 'watchtower';
-        if (/bridge/.test(p)) structure_type = 'bridge';
-        else if (/fountain|\bwell\b/.test(p)) structure_type = 'fountain';
-        else if (/windmill|\bmill\b/.test(p)) structure_type = 'windmill';
+    // 3. Detect Structure requests (never hijack non-towers into watchtower!)
+    if (/statue|titan|colossus|knight|guardian|golem|warrior|hero|sculpture|angel|dragon|wyvern|phoenix|volcan|caldera|eruption|lava\s*(?:peak|mountain|spire)|tower|spire|castle|keep|fort|citadel|wall|gate|bridge|windmill|\bmill\b|fountain|temple|shrine|chapel|cathedral|church|parthenon|obelisk|lighthouse|pyramid|ziggurat|sphinx|portal|dock|pier|harbor|warehouse|storage room|trading hall|gazebo|pavilion|monument|arch|archway|arena|\bwell\b/.test(p)) {
+        const structure_type = detectStructurePresetKey(p);
         return {
             category: 'structure',
-            title: prompt ? String(prompt).slice(0, 60) : 'Custom Structure',
-            style: structure_type,
+            title: prompt ? String(prompt).slice(0, 60) : structure_type.replace(/_/g, ' '),
+            style: prompt ? String(prompt).slice(0, 40) : structure_type,
             structure_type,
+            prefer_preset: true,
             entrance_side: context.preferredEntrance || 'south',
         };
     }
@@ -268,6 +302,18 @@ export async function designHouseSchematic(prompt, context = {}) {
         blueprint.entrance_side = context.preferredEntrance;
     } else if (context.forceEntrance) {
         blueprint.entrance_side = context.forceEntrance;
+    }
+
+    // Preserve explicit subject type from the player's prompt so fallback presets always match what was asked
+    const promptPreset = detectStructurePresetKey(prompt);
+    if (blueprint.category === 'structure' && promptPreset !== 'monument') {
+        if (!blueprint.structure_type || blueprint.structure_type === 'custom' || blueprint.structure_type === 'monument') {
+            blueprint.structure_type = promptPreset;
+        }
+        // Keep the user's subject wording in title if the model invented an abstract title (e.g. "Mount Cinder Core")
+        if (blueprint.structure_type === 'watchtower' && promptPreset !== 'watchtower') {
+            blueprint.structure_type = promptPreset;
+        }
     }
 
     const schematic = compileBlueprintToSchematic(blueprint, { version });

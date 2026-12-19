@@ -1,4 +1,5 @@
 import mcDataFactory from 'minecraft-data';
+import { applyNamedStructurePreset, detectStructurePresetKey } from './structure_presets.js';
 
 const DEFAULT_MC_VERSION = '1.21.11';
 const mcDataCache = new Map();
@@ -379,12 +380,12 @@ function createVoxelWriter(version, airClearFloorY = 1) {
     return { voxels, set, fill };
 }
 
-function applyGeometricOp(writer, op, version, defaultBlock = 'stone_bricks') {
+function applySingleGeometricOp(writer, op, version, defaultBlock = 'stone_bricks') {
     if (!op || !op.op) return;
     const { set, fill } = writer;
     const rawBlk = op.block ? normalizeBlockName(op.block, defaultBlock, version) : defaultBlock;
     const x1 = clampInt(op.x1 ?? op.cx, -8, 64, 0);
-    const y1 = clampInt(op.y1, -4, 64, 0);
+    const y1 = clampInt(op.y1 ?? (op.cy !== undefined && op.ry !== undefined ? Number(op.cy) - Number(op.ry) : 0), -4, 64, 0);
     const z1 = clampInt(op.z1 ?? op.cz, -8, 64, 0);
     const x2 = clampInt(op.x2 ?? x1, -8, 64, x1);
     const y2 = clampInt(op.y2 ?? (op.height ? y1 + Number(op.height) - 1 : y1), -4, 64, y1);
@@ -400,8 +401,113 @@ function applyGeometricOp(writer, op, version, defaultBlock = 'stone_bricks') {
             }
             break;
         case 'fill':
+        case 'box':
             fill(x1, y1, z1, x2, y2, z2, rawBlk);
             break;
+        case 'ellipsoid':
+        case 'sphere': {
+            const cx = Number(op.cx ?? x1);
+            const cz = Number(op.cz ?? z1);
+            const rx = Math.max(0.5, Math.min(18, Number(op.rx ?? op.radius ?? 2)));
+            const ry = Math.max(0.5, Math.min(18, Number(op.ry ?? op.radius ?? rx)));
+            const rz = Math.max(0.5, Math.min(18, Number(op.rz ?? op.radius ?? rx)));
+            const cy = Number(op.cy ?? (y1 + ry));
+            const hollow = op.hollow === true;
+            for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+                for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+                    for (let z = Math.floor(cz - rz - 1); z <= Math.ceil(cz + rz + 1); z++) {
+                        const d = Math.hypot((x - cx) / rx, (y - cy) / ry, (z - cz) / rz);
+                        if (d <= 1.0 && (!hollow || d >= 0.72)) {
+                            set(x, y, z, rawBlk);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case 'tapered_cylinder':
+        case 'frustum': {
+            const cx = Number(op.cx ?? x1);
+            const cz = Number(op.cz ?? z1);
+            const [ay, by] = [Math.min(y1, y2), Math.max(y1, y2)];
+            const rb = Math.max(0.5, Math.min(20, Number(op.r_bottom ?? op.radius ?? 4)));
+            const rt = Math.max(0.5, Math.min(20, Number(op.r_top ?? Math.max(0.5, rb * 0.5))));
+            const hollow = op.hollow === true;
+            const span = Math.max(1, by - ay);
+            for (let y = ay; y <= by; y++) {
+                const t = (y - ay) / span;
+                const r = rb + (rt - rb) * t;
+                const ir = Math.ceil(r + 0.5);
+                for (let dx = -ir; dx <= ir; dx++) {
+                    for (let dz = -ir; dz <= ir; dz++) {
+                        const d = Math.hypot(dx, dz);
+                        if (d <= r + 0.3 && (!hollow || d >= Math.max(0, r - 1.1))) {
+                            set(cx + dx, y, cz + dz, rawBlk);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case 'tube':
+        case 'capsule': {
+            const rad = Math.max(0.5, Math.min(6, Number(op.radius ?? 1.2)));
+            const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1), Math.abs(z2 - z1), 1) * 2;
+            const ir = Math.ceil(rad);
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const px = x1 + (x2 - x1) * t;
+                const py = y1 + (y2 - y1) * t;
+                const pz = z1 + (z2 - z1) * t;
+                for (let dx = -ir; dx <= ir; dx++) {
+                    for (let dy = -ir; dy <= ir; dy++) {
+                        for (let dz = -ir; dz <= ir; dz++) {
+                            if (Math.hypot(dx, dy, dz) <= rad) {
+                                set(Math.round(px + dx), Math.round(py + dy), Math.round(pz + dz), rawBlk);
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case 'volcano_mound': {
+            const cx = Number(op.cx ?? x1);
+            const cz = Number(op.cz ?? z1);
+            const baseY = clampInt(op.y1, 0, 16, 0);
+            const radius = clampInt(op.radius, 6, 22, 13);
+            const height = clampInt(op.height, 6, 34, 18);
+            const craterR = Math.max(2, Math.min(radius - 3, Number(op.crater_radius ?? Math.max(3, radius * 0.3))));
+            const rimBlk = normalizeBlockName(op.rim_block || 'obsidian', 'obsidian', version);
+            const lavaBlk = normalizeBlockName(op.lava_block || 'lava', 'lava', version);
+            for (let dx = -radius; dx <= radius; dx++) {
+                for (let dz = -radius; dz <= radius; dz++) {
+                    const dist = Math.hypot(dx, dz);
+                    if (dist > radius + 0.5) continue;
+                    const angle = Math.atan2(dz, dx);
+                    const ridge = Math.sin(angle * 5) * 0.9 + Math.cos(angle * 3 + 0.8) * 0.7;
+                    const noise = (Math.sin((cx + dx) * 0.9 + (cz + dz) * 1.3) * 0.5);
+                    if (dist <= craterR) {
+                        const floorY = baseY + Math.max(2, Math.round(height - 4));
+                        for (let y = baseY; y <= floorY; y++) set(cx + dx, y, cz + dz, y === floorY ? lavaBlk : rawBlk);
+                    } else {
+                        const t = Math.max(0, Math.min(1, (dist - craterR) / Math.max(1, radius - craterR)));
+                        const slopeY = baseY + Math.max(0, Math.round(height * Math.pow(1 - t, 1.35) + ridge * (1 - t) + noise));
+                        for (let y = baseY; y <= slopeY; y++) {
+                            let blk = rawBlk;
+                            if (y >= slopeY - 1) {
+                                if (dist <= craterR + 1.8) blk = rimBlk;
+                                else if ((dx + dz) % 7 === 0) blk = 'deepslate';
+                                else if ((dx * 3 - dz) % 11 === 0) blk = 'magma_block';
+                                else if (t > 0.72) blk = 'blackstone';
+                            }
+                            set(cx + dx, y, cz + dz, blk);
+                        }
+                    }
+                }
+            }
+            break;
+        }
         case 'pillar':
             fill(x1, y1, z1, x1, y2, z1, withState(rawBlk, { axis: 'y' }, version));
             break;
@@ -619,6 +725,22 @@ function applyGeometricOp(writer, op, version, defaultBlock = 'stone_bricks') {
             }
             break;
         }
+    }
+}
+
+function applyGeometricOp(writer, op, version, defaultBlock = 'stone_bricks') {
+    applySingleGeometricOp(writer, op, version, defaultBlock);
+    if (op?.mirror_x) {
+        const axis = Number.isFinite(Number(op.mirror_axis_x)) ? Number(op.mirror_axis_x) : 12;
+        const mirrorCoord = (v) => v === undefined ? undefined : Math.round(axis * 2 - Number(v));
+        const mirrored = {
+            ...op,
+            mirror_x: false,
+            ...(op.x1 !== undefined && { x1: mirrorCoord(op.x1) }),
+            ...(op.x2 !== undefined && { x2: mirrorCoord(op.x2) }),
+            ...(op.cx !== undefined && { cx: mirrorCoord(op.cx) }),
+        };
+        applySingleGeometricOp(writer, mirrored, version, defaultBlock);
     }
 }
 
@@ -919,53 +1041,7 @@ export function compileFarmBlueprint(blueprint = {}, options = {}) {
 }
 
 function applyStructurePreset(writer, blueprint, version) {
-    const st = String(blueprint.structure_type || blueprint.style || blueprint.title || '').toLowerCase();
-    if (/bridge/.test(st)) {
-        applyGeometricOp(writer, { op: 'fill', x1: 0, y1: 0, z1: 2, x2: 2, y2: 3, z2: 6, block: 'stone_bricks' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 14, y1: 0, z1: 2, x2: 16, y2: 3, z2: 6, block: 'stone_bricks' }, version);
-        applyGeometricOp(writer, { op: 'arch', x1: 2, y1: 0, z1: 2, x2: 14, y2: 4, z2: 6, axis: 'x', block: 'stone_bricks' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 0, y1: 4, z1: 2, x2: 16, y2: 4, z2: 6, block: 'oak_planks' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 0, y1: 5, z1: 2, x2: 16, y2: 5, z2: 2, block: 'stone_brick_wall' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 0, y1: 5, z1: 6, x2: 16, y2: 5, z2: 6, block: 'stone_brick_wall' }, version);
-        for (const lx of [0, 8, 16]) {
-            for (const lz of [2, 6]) {
-                applyGeometricOp(writer, { op: 'set', x1: lx, y1: 6, z1: lz, block: 'lantern' }, version);
-            }
-        }
-    } else if (/fountain/.test(st)) {
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 0, y2: 0, cz: 6, radius: 5, block: 'stone_bricks', hollow: false }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 1, y2: 1, cz: 6, radius: 5, block: 'stone_brick_stairs', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 1, y2: 1, cz: 6, radius: 4, block: 'water', hollow: false }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 1, y2: 5, cz: 6, radius: 1, block: 'quartz_pillar', hollow: false }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 6, y1: 6, z1: 6, block: 'water' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 6, y1: 7, z1: 6, block: 'sea_lantern' }, version);
-    } else if (/windmill/.test(st)) {
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 0, y2: 2, cz: 6, radius: 4, block: 'cobblestone', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 6, y1: 3, y2: 11, cz: 6, radius: 3, block: 'oak_planks', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'cone', cx: 6, y1: 12, cz: 6, radius: 4, height: 5, block: 'spruce_stairs', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'spiral_stairs', cx: 6, y1: 1, y2: 10, cz: 6, radius: 2, block: 'oak_slab' }, version);
-        // 4 windmill sails
-        applyGeometricOp(writer, { op: 'line', x1: 6, y1: 9, z1: 10, x2: 6, y2: 15, z2: 10, block: 'spruce_fence' }, version);
-        applyGeometricOp(writer, { op: 'line', x1: 6, y1: 9, z1: 10, x2: 6, y2: 3, z2: 10, block: 'spruce_fence' }, version);
-        applyGeometricOp(writer, { op: 'line', x1: 6, y1: 9, z1: 10, x2: 12, y2: 9, z2: 10, block: 'spruce_fence' }, version);
-        applyGeometricOp(writer, { op: 'line', x1: 6, y1: 9, z1: 10, x2: 0, y2: 9, z2: 10, block: 'spruce_fence' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 7, y1: 10, z1: 10, x2: 7, y2: 14, z2: 10, block: 'white_wool' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 5, y1: 4, z1: 10, x2: 5, y2: 8, z2: 10, block: 'white_wool' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 7, y1: 8, z1: 10, x2: 11, y2: 8, z2: 10, block: 'white_wool' }, version);
-        applyGeometricOp(writer, { op: 'fill', x1: 1, y1: 10, z1: 10, x2: 5, y2: 10, z2: 10, block: 'white_wool' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 6, y1: 1, z1: 2, block: 'spruce_door[facing=south,half=lower]' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 6, y1: 2, z1: 2, block: 'spruce_door[facing=south,half=upper]' }, version);
-    } else {
-        // Default: Stone watchtower with conical roof, spiral staircase, battlements & beacon lantern
-        applyGeometricOp(writer, { op: 'cylinder', cx: 5, y1: 0, y2: 1, cz: 5, radius: 4, block: 'stone_bricks', hollow: false }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 5, y1: 2, y2: 12, cz: 5, radius: 4, block: 'stone_bricks', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'cylinder', cx: 5, y1: 12, y2: 13, cz: 5, radius: 5, block: 'deepslate_bricks', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'cone', cx: 5, y1: 14, cz: 5, radius: 5, height: 6, block: 'deepslate_tile_stairs', hollow: true }, version);
-        applyGeometricOp(writer, { op: 'spiral_stairs', cx: 5, y1: 2, y2: 12, cz: 5, radius: 2, block: 'oak_slab' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 5, y1: 2, z1: 9, block: 'spruce_door[facing=north,half=lower]' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 5, y1: 3, z1: 9, block: 'spruce_door[facing=north,half=upper]' }, version);
-        applyGeometricOp(writer, { op: 'set', x1: 5, y1: 20, z1: 5, block: 'lantern' }, version);
-    }
+    applyNamedStructurePreset(writer, applyGeometricOp, blueprint, version);
 }
 
 function hasVerticalDiscontinuity(voxels) {
@@ -976,16 +1052,18 @@ function hasVerticalDiscontinuity(voxels) {
         ys.add(v.y);
         if (v.y > maxY) maxY = v.y;
     }
+    if (!ys.has(0) && !ys.has(1)) return true;
     let gap = 0;
     for (let y = 0; y <= maxY; y++) {
         if (ys.has(y)) gap = 0;
-        else if (++gap >= 3) return true;
+        else if (++gap >= 4) return true;
     }
     return false;
 }
 
 export function compileStructureBlueprint(blueprint = {}, options = {}) {
     const version = options.version || DEFAULT_MC_VERSION;
+    const presetKey = detectStructurePresetKey(`${blueprint.structure_type || ''} ${blueprint.style || ''} ${blueprint.title || ''}`);
     const ops = Array.isArray(blueprint.ops) && blueprint.ops.length > 0
         ? blueprint.ops
         : Array.isArray(blueprint.custom_ops) && blueprint.custom_ops.length > 0
@@ -993,18 +1071,26 @@ export function compileStructureBlueprint(blueprint = {}, options = {}) {
             : null;
 
     let writer = createVoxelWriter(version, 1);
+    let usedPreset = false;
 
-    if (ops) {
+    if (ops && blueprint.prefer_preset !== true) {
         for (const op of ops.slice(0, 120)) {
             applyGeometricOp(writer, op, version, 'stone_bricks');
         }
         const solidCount = Array.from(writer.voxels.values()).filter(v => v.block !== 'air').length;
-        if (solidCount < 40 || hasVerticalDiscontinuity(writer.voxels)) {
+        // Reject collapsed/disconnected LLM ops (e.g. missing y1 on cylinders) and use the MATCHING preset instead
+        const hasCollapsedVertical = ops.some(o =>
+            ['cylinder', 'cone', 'dome', 'spiral_stairs', 'tapered_cylinder'].includes(o?.op) &&
+            o.y1 === undefined && o.y2 === undefined && o.cy === undefined
+        );
+        if (solidCount < 60 || hasCollapsedVertical || hasVerticalDiscontinuity(writer.voxels)) {
             writer = createVoxelWriter(version, 1);
             applyStructurePreset(writer, blueprint, version);
+            usedPreset = true;
         }
     } else {
         applyStructurePreset(writer, blueprint, version);
+        usedPreset = true;
     }
 
     const voxels = writer.voxels;
@@ -1016,9 +1102,10 @@ export function compileStructureBlueprint(blueprint = {}, options = {}) {
     return finalizeVoxelMap(voxels, {
         title: String(blueprint.title || 'Custom Structure'),
         category: 'structure',
-        style: String(blueprint.style || blueprint.structure_type || 'architectural'),
+        style: String(blueprint.style || blueprint.structure_type || presetKey),
+        structure_type: usedPreset ? presetKey : String(blueprint.structure_type || presetKey),
         footprint: 'custom',
-        roof_type: 'custom',
+        roof_type: usedPreset ? presetKey : 'custom',
         stories: 1,
         entrance_side: blueprint.entrance_side || 'south',
         version,
