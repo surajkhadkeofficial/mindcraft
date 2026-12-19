@@ -522,7 +522,7 @@ export const actionsList = [
             let schematic;
             let savedPath = '';
             if (schematic_file && schematic_file.trim()) {
-                schematic = await loadSchematicFromFile(schematic_file.trim(), bot.version || '1.21.11');
+                schematic = await loadSchematicFromFile(schematic_file.trim(), bot.version || '1.21.11', agent.name);
             } else {
                 const preferredEntrance = chooseSiteOrientation(bot);
                 const designed = await designHouseSchematic(prompt, {

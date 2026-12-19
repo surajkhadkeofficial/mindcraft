@@ -2,6 +2,7 @@ import { getBlockId, getItemId } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
 import { convertTarget, describeTargetType, TARGET_DOCS, TARGET_FIELDS } from './target.js';
+import { resolveMinecraftItemAlias } from '../minecraft_lingo.js';
 
 // Commands are kept by their name with a "!" in front, as players type them. The models write them without.
 //
@@ -112,7 +113,7 @@ const TYPE_NAMES = {
     'ItemCounts': 'object of item name to count',
 };
 
-const fixItemName = (name) => name.endsWith('plank') || name.endsWith('seed') ? name + 's' : name; // "oak_plank", "wheat_seed"
+const fixItemName = (name) => resolveMinecraftItemAlias(name); // "oak_plank", "wheat_seed", "cobble", "minecraft:oak_log"
 
 /**
  * Checks an object of item names and counts, like {"oak_log": 5, "cobblestone": 32}. Text like

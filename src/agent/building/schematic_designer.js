@@ -140,17 +140,17 @@ function heuristicBlueprintFromPrompt(prompt, context = {}) {
     const p = String(prompt || '').toLowerCase();
 
     // 1. Detect Farm requests
-    if (/\bfarm\b|greenhouse|crop|wheat|carrot|potato|beetroot|sugarcane|sugar cane|bamboo|melon|pumpkin|cactus|barn|pasture|pen|orchard|mob grinder|mob tower/.test(p)) {
+    if (/\bfarm\b|greenhouse|crop|wheat|carrot|potato|beetroot|sugarcane|sugar cane|cane|bamboo|melon|pumpkin|cactus|barn|pasture|\bpen\b|coop|stable|orchard|mob grinder|mob tower|spawner|grinder|\bxp\b|iron farm|gold farm|creeper farm|slime farm|wool farm|kelp farm|berry farm/.test(p)) {
         let farm_type = 'crop_farm';
         let crop = 'mixed';
         if (/greenhouse|glass/.test(p)) farm_type = 'greenhouse';
-        else if (/sugarcane|sugar cane/.test(p)) farm_type = 'sugarcane_farm';
+        else if (/sugarcane|sugar cane|\bcane\b/.test(p)) farm_type = 'sugarcane_farm';
         else if (/bamboo/.test(p)) farm_type = 'bamboo_farm';
         else if (/melon|pumpkin/.test(p)) farm_type = 'melon_pumpkin_farm';
-        else if (/barn|animal|cow|sheep|pig|chicken|horse|pasture/.test(p)) farm_type = 'animal_barn';
+        else if (/barn|animal|cow|sheep|pig|chicken|horse|pasture|stable|coop|\bpen\b|wool/.test(p)) farm_type = 'animal_barn';
         else if (/cactus/.test(p)) farm_type = 'cactus_farm';
         else if (/tree|orchard|wood|sapling/.test(p)) farm_type = 'tree_farm';
-        else if (/mob|xp|grinder/.test(p)) farm_type = 'mob_farm';
+        else if (/mob|xp|grinder|spawner|creeper|iron farm|gold farm|slime/.test(p)) farm_type = 'mob_farm';
 
         if (/wheat/.test(p)) crop = 'wheat';
         else if (/carrot/.test(p)) crop = 'carrots';
@@ -168,11 +168,11 @@ function heuristicBlueprintFromPrompt(prompt, context = {}) {
     }
 
     // 2. Detect Structure requests (non-house)
-    if (/tower|castle|keep|fort|bridge|windmill|fountain|temple|shrine|statue|lighthouse|pyramid|portal|dock|pier|warehouse|gazebo|pavilion|monument|arch|arena|well/.test(p)) {
+    if (/tower|castle|keep|fort|citadel|wall|gate|bridge|windmill|\bmill\b|fountain|temple|shrine|chapel|cathedral|church|statue|obelisk|lighthouse|pyramid|portal|dock|pier|harbor|warehouse|storage room|trading hall|gazebo|pavilion|monument|arch|archway|arena|\bwell\b|silo/.test(p)) {
         let structure_type = 'watchtower';
         if (/bridge/.test(p)) structure_type = 'bridge';
-        else if (/fountain|well/.test(p)) structure_type = 'fountain';
-        else if (/windmill/.test(p)) structure_type = 'windmill';
+        else if (/fountain|\bwell\b/.test(p)) structure_type = 'fountain';
+        else if (/windmill|\bmill\b/.test(p)) structure_type = 'windmill';
         return {
             category: 'structure',
             title: prompt ? String(prompt).slice(0, 60) : 'Custom Structure',
@@ -182,7 +182,7 @@ function heuristicBlueprintFromPrompt(prompt, context = {}) {
         };
     }
 
-    // 3. House requests
+    // 3. House requests (incl. starter base, hut, shack, bunker)
     const stories = /2[- ]?stor|two[- ]?stor|mansion|manor|villa|large|big|palace/.test(p) ? 2 : 1;
     let style = 'cottage';
     let footprint = 'L_shape';
@@ -288,9 +288,20 @@ export async function designHouseSchematic(prompt, context = {}) {
     };
 }
 
-export async function loadSchematicFromFile(filePath, version = '1.21.11') {
-    const resolved = path.resolve(filePath);
-    const buf = await fs.readFile(resolved);
+export async function loadSchematicFromFile(filePath, version = '1.21.11', agentName = null) {
+    let resolved = path.resolve(filePath);
+    let buf;
+    try {
+        buf = await fs.readFile(resolved);
+    } catch (err) {
+        if (err?.code === 'ENOENT' && agentName && typeof agentName === 'string' && !/[\\/\0]/.test(agentName) && agentName !== '.' && agentName !== '..') {
+            const safeBase = path.basename(filePath);
+            resolved = path.resolve(`./bots/${agentName}/schematics`, safeBase);
+            buf = await fs.readFile(resolved);
+        } else {
+            throw err;
+        }
+    }
     const { parseAnySchematic } = await import('./schematic_parser.js');
     return await parseAnySchematic(buf, path.basename(resolved), version);
 }

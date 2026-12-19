@@ -538,10 +538,38 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             agent.socket.emit('run-command', from || 'ADMIN', rest, (res) => callback?.(res));
         });
 
+        const isSafeAgentName = (agentName) =>
+            typeof agentName === 'string' &&
+            agentName.length > 0 &&
+            agentName.length <= 32 &&
+            path.basename(agentName) === agentName &&
+            !/[\\/\0]/.test(agentName) &&
+            agentName !== '.' &&
+            agentName !== '..';
+
+        const summarizeSchematic = (sch, compressPhaseToCommands) => {
+            let fills = sch.clearBox ? 1 : 0;
+            let singles = 0;
+            for (const phase of [0, 1, 2, 3]) {
+                const c = compressPhaseToCommands(sch.blocks, phase);
+                fills += c.fills.length;
+                singles += c.singles.length;
+            }
+            return {
+                meta: sch.meta,
+                size: sch.size,
+                totalPlacedBlocks: sch.totalPlacedBlocks,
+                commands: fills + singles,
+                fills,
+                singles,
+                topMaterials: Object.entries(sch.materialCounts || {}).sort((a, b) => b[1] - a[1]).slice(0, 8),
+            };
+        };
+
         // lists saved schematics for an agent (in bots/<name>/schematics/)
         socket.on('list-schematics', async (agentName, callback) => {
             try {
-                if (typeof agentName !== 'string' || !agentName || /[\\/]/.test(agentName) || agentName === '..') {
+                if (!isSafeAgentName(agentName)) {
                     return callback?.({ error: 'Invalid agent name.' });
                 }
                 const dir = path.join(sessions.dirs.bots, agentName, 'schematics');
@@ -573,7 +601,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         // reads a saved schematic JSON file back into the dashboard paste editor
         socket.on('load-schematic-file', async (agentName, fileName, callback) => {
             try {
-                if (typeof agentName !== 'string' || !agentName || /[\\/]/.test(agentName) || agentName === '..') {
+                if (!isSafeAgentName(agentName)) {
                     return callback?.({ error: 'Invalid agent name.' });
                 }
                 const safeFile = path.basename(String(fileName || ''));
@@ -591,22 +619,44 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 const { parseAnySchematic } = await import('../agent/building/schematic_parser.js');
                 const { compressPhaseToCommands } = await import('../agent/building/schematic_compiler.js');
                 const sch = await parseAnySchematic(payload?.content, payload?.filename || '', payload?.version || '1.21.11');
-                let fills = sch.clearBox ? 1 : 0;
-                let singles = 0;
-                for (const phase of [0, 1, 2, 3]) {
-                    const c = compressPhaseToCommands(sch.blocks, phase);
-                    fills += c.fills.length;
-                    singles += c.singles.length;
-                }
                 callback?.({
                     success: true,
-                    meta: sch.meta,
-                    size: sch.size,
-                    totalPlacedBlocks: sch.totalPlacedBlocks,
-                    commands: fills + singles,
-                    fills,
-                    singles,
-                    topMaterials: Object.entries(sch.materialCounts || {}).sort((a, b) => b[1] - a[1]).slice(0, 8),
+                    ...summarizeSchematic(sch, compressPhaseToCommands),
+                });
+            } catch (err) {
+                callback?.({ error: err.message });
+            }
+        });
+
+        // uploads, validates, and saves any schematic format to bots/<agent>/schematics/ (works even while offline)
+        socket.on('upload-schematic', async (agentName, payload, callback) => {
+            try {
+                if (!isSafeAgentName(agentName)) {
+                    return callback?.({ error: 'Invalid agent name.' });
+                }
+                const { parseAnySchematic } = await import('../agent/building/schematic_parser.js');
+                const { compressPhaseToCommands } = await import('../agent/building/schematic_compiler.js');
+                const version = payload?.version || agent_connections[agentName]?.settings?.minecraft_version || '1.21.11';
+                const resolvedVersion = version === 'auto' ? '1.21.11' : version;
+                const sch = await parseAnySchematic(payload?.content, payload?.filename || '', resolvedVersion);
+
+                const dir = path.join(sessions.dirs.bots, agentName, 'schematics');
+                await fs.mkdir(dir, { recursive: true });
+                const slug = String(sch.meta?.title || payload?.filename || 'uploaded')
+                    .toLowerCase()
+                    .replace(/\.[^.]+$/, '')
+                    .replace(/[^a-z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '')
+                    .slice(0, 40) || 'uploaded';
+                const fileName = `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug}.json`;
+                const savedPath = path.join(dir, fileName);
+                await fs.writeFile(savedPath, JSON.stringify({ schematic: sch }, null, 2), 'utf8');
+
+                callback?.({
+                    success: true,
+                    fileName,
+                    savedPath,
+                    ...summarizeSchematic(sch, compressPhaseToCommands),
                 });
             } catch (err) {
                 callback?.({ error: err.message });

@@ -425,10 +425,55 @@
         .schem-panel[hidden] { display: none; }
         .schem-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
         .schem-bar select { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+        .schem-drop {
+            border: 1px dashed var(--line);
+            border-radius: 8px;
+            background: var(--panel-2);
+            padding: 12px 14px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .schem-drop.dragover { border-color: var(--blue); background: var(--panel-3); }
+        .schem-drop-info { display: flex; flex-direction: column; gap: 2px; min-width: 180px; flex: 1; }
+        .schem-drop-info strong { font-size: 13px; }
+        .schem-drop-info span { font-size: 12px; color: var(--muted); }
+        .schem-drop input[type="file"] { font: inherit; font-size: 12px; color: var(--muted); max-width: 260px; }
+        .schem-drop input[type="file"]::file-selector-button {
+            font: inherit;
+            color: var(--text);
+            background: var(--panel-3);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 5px 10px;
+            margin-right: 8px;
+            cursor: pointer;
+        }
+        .schem-drop input[type="file"]::file-selector-button:hover { background: #3a3f45; }
+        .schem-file-badge {
+            font-size: 12px;
+            color: var(--blue);
+            background: rgba(95, 168, 224, 0.12);
+            border: 1px solid rgba(95, 168, 224, 0.35);
+            border-radius: 6px;
+            padding: 4px 8px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .schem-file-badge[hidden] { display: none; }
         .schem-text { width: 100%; min-height: 110px; max-height: 260px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; box-sizing: border-box; }
         .schem-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
         .schem-actions .btns { display: flex; gap: 6px; flex-wrap: wrap; }
         .schem-opt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+        .schem-dialog-body { display: flex; flex-direction: column; gap: 10px; }
 
         .message-row { display: flex; gap: 6px; padding: 6px 8px 8px; }
         .message-row input { flex: 1; }
@@ -619,6 +664,7 @@
         <span class="server-status" id="serverStatus" title="connecting"><span class="dot wait" id="serverDot"></span></span>
         <button class="danger" onclick="confirmShutdown()">Shut down</button>
         <div class="header-actions">
+            <button class="primary" id="openSchematicBtn" onclick="openSchematicDialog()" title="Select, upload, preview, and build a schematic file">Upload Schematic</button>
             <label class="username-label" title="Messages and commands from this page are sent under this name">username
                 <input type="text" id="username" class="username" placeholder="ADMIN" maxlength="16" spellcheck="false" autocomplete="off">
             </label>
@@ -742,6 +788,52 @@
             <span class="status" id="createStatus"></span>
             <button id="uploadProfileBtn" title="Fill this in from a profile file">Upload profile</button>
             <button class="primary" id="createBtn" disabled>Create</button>
+        </div>
+    </dialog>
+
+    <dialog id="schematicDialog">
+        <div class="dialog-head">
+            <h2>Upload &amp; Build Schematic</h2>
+            <button class="quiet" onclick="schematicDialog.close()">Close</button>
+        </div>
+        <div class="dialog-body schem-dialog-body">
+            <div class="schem-bar">
+                <label for="schemDlgAgent" style="color: var(--muted); font-size: 13px;">Bot</label>
+                <select id="schemDlgAgent" onchange="onSchematicDialogAgentChange()"></select>
+                <span class="pill" id="schemDlgState">Offline</span>
+                <select id="schemDlgSaved" onchange="pickDialogSavedSchematic(this.value)">
+                    <option value="">Saved schematics…</option>
+                </select>
+                <button type="button" class="quiet" onclick="refreshDialogSavedSchematics()">Refresh</button>
+            </div>
+            <div class="schem-drop" id="schemDlgDrop"
+                ondragover="event.preventDefault(); this.classList.add('dragover')"
+                ondragleave="this.classList.remove('dragover')"
+                ondrop="dropDialogSchematicFile(event)">
+                <div class="schem-drop-info">
+                    <strong>Select a schematic file from your PC or drag &amp; drop it here</strong>
+                    <span>Supports .schem, .litematic, .schematic, .json, .mcfunction, and .txt</span>
+                </div>
+                <input type="file" id="schemDlgFile" accept=".json,.schem,.litematic,.schematic,.mcfunction,.txt" onchange="selectDialogSchematicFile(this)">
+            </div>
+            <span class="schem-file-badge" id="schemDlgBadge" hidden></span>
+            <textarea class="schem-text" id="schemDlgText" spellcheck="false"
+                placeholder="Or paste schematic JSON, blueprint JSON, or /setblock &amp; /fill commands here…"
+                oninput="onDialogSchematicTextInput(this.value)"></textarea>
+            <div class="schem-actions">
+                <label class="schem-opt" title="Build block-by-block physically instead of fast /fill and /setblock commands">
+                    <input type="checkbox" id="schemDlgPhysical"> Physical mode
+                </label>
+                <span class="schem-opt" style="cursor: default;">Tip: Upload &amp; Save works even before the bot joins Minecraft.</span>
+            </div>
+            <pre class="cmd-result" id="schemDlgResult" hidden></pre>
+        </div>
+        <div class="dialog-foot">
+            <span class="status" id="schemDlgStatus"></span>
+            <button type="button" class="quiet" onclick="clearDialogSchematic()">Clear</button>
+            <button type="button" onclick="previewDialogSchematic()">Preview</button>
+            <button type="button" id="schemDlgSaveBtn" onclick="uploadDialogSchematic()">Upload &amp; Save</button>
+            <button type="button" class="primary" id="schemDlgBuildBtn" onclick="buildDialogSchematic()">Build Now</button>
         </div>
     </dialog>
 
@@ -1084,17 +1176,18 @@
                         <div class="schem-panel" data-part="schemPanel" ${schematicOpen[agent.name] ? '' : 'hidden'}>
                             <div class="schem-bar">
                                 <input type="file" data-part="schemFileInput" hidden accept=".json,.schem,.litematic,.schematic,.mcfunction,.txt" onchange='loadSchematicUpload(${q}, this)'>
-                                <button type="button" onclick='agentEl(${q}, "schemFileInput").click()'>Upload File</button>
+                                <button type="button" onclick='agentEl(${q}, "schemFileInput").click()'>Select File</button>
                                 <select data-part="schemSaved" onchange='pickSavedSchematic(${q}, this.value)'>
                                     <option value="">Saved schematics…</option>
                                 </select>
                                 <button type="button" class="quiet" onclick='refreshSavedSchematics(${q})'>Refresh</button>
                             </div>
+                            <span class="schem-file-badge" data-part="schemBadge" ${schematicFile[agent.name] ? '' : 'hidden'}>${esc(schematicFile[agent.name] || '')}</span>
                             <textarea class="schem-text" data-part="schemText" spellcheck="false"
                                 placeholder="Paste schematic JSON, blueprint JSON, /setblock or /fill commands (.mcfunction), or drop a .json / .schem / .litematic / .schematic file here…"
                                 oninput='saveSchematicDraft(${q}, this.value)'
                                 ondragover='event.preventDefault()'
-                                ondrop='dropSchematicFile(${q}, event)'>${esc(schematicDraft[agent.name] || '')}</textarea>
+                                ondrop='dropSchematicFile(${q}, event)'>${esc(schematicBinary[agent.name] ? '' : (schematicDraft[agent.name] || ''))}</textarea>
                             <div class="schem-actions">
                                 <label class="schem-opt" title="Build block-by-block physically instead of fast /fill and /setblock commands">
                                     <input type="checkbox" data-part="schemPhysical" ${schematicPhysical[agent.name] ? 'checked' : ''} onchange='schematicPhysical[${q}] = this.checked'> Physical mode
@@ -1102,6 +1195,7 @@
                                 <div class="btns">
                                     <button type="button" class="quiet" onclick='clearSchematicDraft(${q})'>Clear</button>
                                     <button type="button" onclick='previewPastedSchematic(${q})'>Preview</button>
+                                    <button type="button" onclick='uploadSavedSchematic(${q})'>Upload &amp; Save</button>
                                     <button type="button" class="primary" ${disabled} onclick='buildPastedSchematic(${q})'>Build Schematic</button>
                                 </div>
                             </div>
@@ -1327,6 +1421,7 @@
             await Promise.all(agents.filter(a => !agentSettings[a.name]).map(a => fetchAgentSettings(a.name)));
             renderAgents(agents);
             drawSession();
+            if (schematicDialog?.open) updateSchematicDialogControls();
         });
 
         // ---- the session ----
@@ -1974,10 +2069,58 @@
         }
 
         // ---- pasted / uploaded schematics ----
+        const schematicDialog = byId('schematicDialog');
         const schematicOpen = {};
         const schematicDraft = {};
         const schematicFile = {};
+        const schematicBinary = {};
         const schematicPhysical = {};
+        const MAX_DISPLAY_TEXT = 250000;
+        const schemDlgState = { agent: 'gemini', filename: '', content: '', isBinary: false };
+
+        function formatPreviewText(res, prefix = 'Ready') {
+            const mats = (res.topMaterials || []).map(([k, v]) => `${k}: ${v}`).join(', ');
+            return `${prefix}: ${res.meta?.title || 'Schematic'} (${res.meta?.category || 'imported'}${res.meta?.style ? ', ' + res.meta.style : ''})\n` +
+                `Size: ${res.size?.x} x ${res.size?.y} x ${res.size?.z} | Blocks: ${res.totalPlacedBlocks} | Commands: ${res.commands} (${res.fills} /fill + ${res.singles} /setblock)` +
+                (res.fileName ? `\nSaved as: ${res.fileName}` : '') +
+                (mats ? `\nTop materials: ${mats}` : '');
+        }
+
+        function fillSavedDropdown(sel, agentName) {
+            if (!sel || !agentName) return;
+            socket.emit('list-schematics', agentName, res => {
+                if (!sel.isConnected) return;
+                const files = res?.files || [];
+                sel.innerHTML = `<option value="">Saved schematics (${files.length})…</option>` +
+                    files.map(f => {
+                        const dims = f.size ? `${f.size.x}x${f.size.y}x${f.size.z}` : '';
+                        const label = [f.title, f.category, dims, f.blocks ? `${f.blocks} blocks` : ''].filter(Boolean).join(' · ');
+                        return `<option value="${esc(f.name)}">${esc(label)}</option>`;
+                    }).join('');
+            });
+        }
+
+        function readSelectedSchematicFile(file, onLoaded) {
+            if (!file) return;
+            const isBinary = /\.(schem|litematic|schematic)$/i.test(file.name);
+            const reader = new FileReader();
+            reader.onload = ev => {
+                onLoaded({
+                    filename: file.name,
+                    sizeBytes: file.size,
+                    isBinary,
+                    content: String(ev.target.result || ''),
+                });
+            };
+            if (isBinary) reader.readAsDataURL(file);
+            else reader.readAsText(file);
+        }
+
+        function setSchemBadge(el, text) {
+            if (!el) return;
+            el.hidden = !text;
+            el.textContent = text || '';
+        }
 
         function toggleSchematic(n) {
             schematicOpen[n] = !schematicOpen[n];
@@ -1988,16 +2131,23 @@
         }
 
         function saveSchematicDraft(n, value) {
+            schematicBinary[n] = false;
             schematicDraft[n] = value;
+            if (!value.trim()) setSchemBadge(agentEl(n, 'schemBadge'), '');
         }
 
         function clearSchematicDraft(n) {
             schematicDraft[n] = '';
             schematicFile[n] = '';
+            schematicBinary[n] = false;
             const ta = agentEl(n, 'schemText');
-            if (ta) ta.value = '';
+            if (ta) {
+                ta.value = '';
+                ta.placeholder = 'Paste schematic JSON, blueprint JSON, /setblock or /fill commands (.mcfunction), or drop a .json / .schem / .litematic / .schematic file here…';
+            }
             const meta = agentEl(n, 'schemMeta');
             if (meta) meta.textContent = '';
+            setSchemBadge(agentEl(n, 'schemBadge'), '');
             const out = agentEl(n, 'schemResult');
             if (out) { out.hidden = true; out.textContent = ''; out.classList.remove('error'); }
         }
@@ -2011,18 +2161,7 @@
         }
 
         function refreshSavedSchematics(n) {
-            const sel = agentEl(n, 'schemSaved');
-            if (!sel) return;
-            socket.emit('list-schematics', n, res => {
-                if (!sel.isConnected) return;
-                const files = res?.files || [];
-                sel.innerHTML = `<option value="">Saved schematics (${files.length})…</option>` +
-                    files.map(f => {
-                        const dims = f.size ? `${f.size.x}x${f.size.y}x${f.size.z}` : '';
-                        const label = [f.title, f.category, dims, f.blocks ? `${f.blocks} blocks` : ''].filter(Boolean).join(' · ');
-                        return `<option value="${esc(f.name)}">${esc(label)}</option>`;
-                    }).join('');
-            });
+            fillSavedDropdown(agentEl(n, 'schemSaved'), n);
         }
 
         function pickSavedSchematic(n, fileName) {
@@ -2032,30 +2171,35 @@
                 if (res?.error) return setSchematicResult(n, res.error, true);
                 schematicDraft[n] = res.content;
                 schematicFile[n] = res.name;
+                schematicBinary[n] = res.content.length > MAX_DISPLAY_TEXT;
                 const ta = agentEl(n, 'schemText');
-                if (ta) ta.value = res.content;
+                if (ta) {
+                    ta.value = schematicBinary[n] ? '' : res.content;
+                    if (schematicBinary[n]) ta.placeholder = `Loaded large saved schematic: ${res.name} (${Math.round(res.content.length / 1024)} KB).`;
+                }
                 const meta = agentEl(n, 'schemMeta');
                 if (meta) meta.textContent = res.name;
+                setSchemBadge(agentEl(n, 'schemBadge'), `Saved: ${res.name}`);
                 previewPastedSchematic(n);
             });
         }
 
         function readSchematicFileObj(n, file) {
-            if (!file) return;
-            schematicFile[n] = file.name;
-            const meta = agentEl(n, 'schemMeta');
-            if (meta) meta.textContent = file.name;
-            const isBinary = /\.(schem|litematic|schematic)$/i.test(file.name);
-            const reader = new FileReader();
-            reader.onload = ev => {
-                const content = String(ev.target.result || '');
+            readSelectedSchematicFile(file, ({ filename, sizeBytes, isBinary, content }) => {
+                const large = isBinary || content.length > MAX_DISPLAY_TEXT;
+                schematicFile[n] = filename;
                 schematicDraft[n] = content;
+                schematicBinary[n] = large;
+                const meta = agentEl(n, 'schemMeta');
+                if (meta) meta.textContent = filename;
+                setSchemBadge(agentEl(n, 'schemBadge'), `File: ${filename} (${Math.max(1, Math.round(sizeBytes / 1024))} KB)`);
                 const ta = agentEl(n, 'schemText');
-                if (ta) ta.value = isBinary ? content : content;
+                if (ta) {
+                    ta.value = large ? '' : content;
+                    if (large) ta.placeholder = `Loaded ${filename} (${Math.max(1, Math.round(sizeBytes / 1024))} KB). Click Preview, Upload & Save, or Build Schematic.`;
+                }
                 previewPastedSchematic(n);
-            };
-            if (isBinary) reader.readAsDataURL(file);
-            else reader.readAsText(file);
+            });
         }
 
         function loadSchematicUpload(n, input) {
@@ -2070,25 +2214,34 @@
             if (file) readSchematicFileObj(n, file);
         }
 
+        function currentCardContent(n) {
+            return (schematicBinary[n] ? schematicDraft[n] : (agentEl(n, 'schemText')?.value ?? schematicDraft[n] ?? '')).trim();
+        }
+
         function previewPastedSchematic(n) {
-            const content = (agentEl(n, 'schemText')?.value ?? schematicDraft[n] ?? '').trim();
-            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or upload a schematic file first.', true);
+            const content = currentCardContent(n);
+            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or select a schematic file first.', true);
             setSchematicResult(n, 'Validating schematic…');
             socket.emit('preview-schematic', { content, filename: schematicFile[n] || '' }, res => {
                 if (res?.error) return setSchematicResult(n, res.error, true);
-                const mats = (res.topMaterials || []).map(([k, v]) => `${k}: ${v}`).join(', ');
-                setSchematicResult(
-                    n,
-                    `Ready: ${res.meta?.title || 'Schematic'} (${res.meta?.category || 'imported'}, ${res.meta?.style || ''})\n` +
-                    `Size: ${res.size?.x} x ${res.size?.y} x ${res.size?.z} | Blocks: ${res.totalPlacedBlocks} | Commands: ${res.commands} (${res.fills} /fill + ${res.singles} /setblock)\n` +
-                    (mats ? `Top materials: ${mats}` : '')
-                );
+                setSchematicResult(n, formatPreviewText(res, 'Ready'));
+            });
+        }
+
+        function uploadSavedSchematic(n) {
+            const content = currentCardContent(n);
+            if (!content) return setSchematicResult(n, 'Select a schematic file or paste content first.', true);
+            setSchematicResult(n, 'Uploading and saving schematic…');
+            socket.emit('upload-schematic', n, { content, filename: schematicFile[n] || '' }, res => {
+                if (res?.error) return setSchematicResult(n, res.error, true);
+                setSchematicResult(n, formatPreviewText(res, 'Uploaded & saved'));
+                refreshSavedSchematics(n);
             });
         }
 
         function buildPastedSchematic(n) {
-            const content = (agentEl(n, 'schemText')?.value ?? schematicDraft[n] ?? '').trim();
-            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or upload a schematic file first.', true);
+            const content = currentCardContent(n);
+            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or select a schematic file first.', true);
             setSchematicResult(n, 'Building schematic in world…');
             socket.emit('build-schematic', n, {
                 content,
@@ -2098,6 +2251,185 @@
                 if (res?.error) return setSchematicResult(n, res.error, true);
                 setSchematicResult(n, res?.summary || 'Build finished.', !res?.success);
                 refreshSavedSchematics(n);
+            });
+        }
+
+        // ---- top-level Upload & Build Schematic dialog ----
+        function setDialogSchemResult(text, isError = false) {
+            const out = byId('schemDlgResult');
+            if (!out) return;
+            out.hidden = false;
+            out.classList.toggle('error', isError);
+            out.textContent = text;
+        }
+
+        function setDialogSchemStatus(text, isError = false) {
+            const el = byId('schemDlgStatus');
+            if (!el) return;
+            el.textContent = text;
+            el.classList.toggle('error', isError);
+        }
+
+        function updateSchematicDialogControls() {
+            const sel = byId('schemDlgAgent');
+            const name = sel?.value || 'gemini';
+            schemDlgState.agent = name;
+            const agent = currentAgents.find(a => a.name === name);
+            const online = !!agent?.in_game;
+            const badge = byId('schemDlgState');
+            if (badge) {
+                badge.textContent = online ? 'In game' : 'Offline (save only)';
+                badge.classList.toggle('acting', online);
+                badge.classList.toggle('warn', !online);
+            }
+            const buildBtn = byId('schemDlgBuildBtn');
+            if (buildBtn) {
+                buildBtn.disabled = !online;
+                buildBtn.title = online ? `Build immediately with ${name}` : `${name} is not in game yet — click Upload & Save to store it for later`;
+            }
+        }
+
+        function openSchematicDialog(preferredAgent = '') {
+            const sel = byId('schemDlgAgent');
+            const names = currentAgents.map(a => a.name);
+            if (!names.length) names.push('gemini');
+            const onlineFirst = currentAgents.find(a => a.in_game)?.name;
+            const chosen = preferredAgent && names.includes(preferredAgent)
+                ? preferredAgent
+                : (onlineFirst || (names.includes(schemDlgState.agent) ? schemDlgState.agent : names[0]));
+            sel.innerHTML = names.map(name => `<option value="${esc(name)}" ${name === chosen ? 'selected' : ''}>${esc(name)}</option>`).join('');
+            schemDlgState.agent = chosen;
+            updateSchematicDialogControls();
+            refreshDialogSavedSchematics();
+            schematicDialog.showModal();
+        }
+
+        function onSchematicDialogAgentChange() {
+            updateSchematicDialogControls();
+            refreshDialogSavedSchematics();
+        }
+
+        function refreshDialogSavedSchematics() {
+            fillSavedDropdown(byId('schemDlgSaved'), schemDlgState.agent);
+        }
+
+        function pickDialogSavedSchematic(fileName) {
+            if (!fileName) return;
+            setDialogSchemResult(`Loading ${fileName}…`);
+            socket.emit('load-schematic-file', schemDlgState.agent, fileName, res => {
+                if (res?.error) return setDialogSchemResult(res.error, true);
+                const large = res.content.length > MAX_DISPLAY_TEXT;
+                schemDlgState.filename = res.name;
+                schemDlgState.content = res.content;
+                schemDlgState.isBinary = large;
+                const ta = byId('schemDlgText');
+                ta.value = large ? '' : res.content;
+                if (large) ta.placeholder = `Loaded large saved schematic: ${res.name} (${Math.round(res.content.length / 1024)} KB).`;
+                setSchemBadge(byId('schemDlgBadge'), `Saved: ${res.name}`);
+                previewDialogSchematic();
+            });
+        }
+
+        function applyDialogFile(file) {
+            readSelectedSchematicFile(file, ({ filename, sizeBytes, isBinary, content }) => {
+                const large = isBinary || content.length > MAX_DISPLAY_TEXT;
+                schemDlgState.filename = filename;
+                schemDlgState.content = content;
+                schemDlgState.isBinary = large;
+                setSchemBadge(byId('schemDlgBadge'), `Selected file: ${filename} (${Math.max(1, Math.round(sizeBytes / 1024))} KB)`);
+                setDialogSchemStatus(`Loaded ${filename}`);
+                const ta = byId('schemDlgText');
+                ta.value = large ? '' : content;
+                if (large) ta.placeholder = `Loaded ${filename} (${Math.max(1, Math.round(sizeBytes / 1024))} KB). Click Preview, Upload & Save, or Build Now.`;
+                previewDialogSchematic();
+            });
+        }
+
+        function selectDialogSchematicFile(input) {
+            const file = input.files?.[0];
+            if (file) applyDialogFile(file);
+            input.value = '';
+        }
+
+        function dropDialogSchematicFile(event) {
+            event.preventDefault();
+            byId('schemDlgDrop')?.classList.remove('dragover');
+            const file = event.dataTransfer?.files?.[0];
+            if (file) applyDialogFile(file);
+        }
+
+        function onDialogSchematicTextInput(value) {
+            schemDlgState.isBinary = false;
+            schemDlgState.content = value;
+            if (!value.trim()) setSchemBadge(byId('schemDlgBadge'), '');
+        }
+
+        function clearDialogSchematic() {
+            schemDlgState.filename = '';
+            schemDlgState.content = '';
+            schemDlgState.isBinary = false;
+            const ta = byId('schemDlgText');
+            ta.value = '';
+            ta.placeholder = 'Or paste schematic JSON, blueprint JSON, or /setblock & /fill commands here…';
+            setSchemBadge(byId('schemDlgBadge'), '');
+            setDialogSchemStatus('');
+            const out = byId('schemDlgResult');
+            out.hidden = true;
+            out.textContent = '';
+            out.classList.remove('error');
+        }
+
+        function currentDialogContent() {
+            return (schemDlgState.isBinary ? schemDlgState.content : (byId('schemDlgText')?.value ?? schemDlgState.content ?? '')).trim();
+        }
+
+        function previewDialogSchematic() {
+            const content = currentDialogContent();
+            if (!content) return setDialogSchemResult('Select a schematic file or paste content first.', true);
+            setDialogSchemResult('Validating schematic…');
+            socket.emit('preview-schematic', { content, filename: schemDlgState.filename || '' }, res => {
+                if (res?.error) return setDialogSchemResult(res.error, true);
+                setDialogSchemResult(formatPreviewText(res, 'Ready'));
+            });
+        }
+
+        function uploadDialogSchematic() {
+            const content = currentDialogContent();
+            if (!content) return setDialogSchemResult('Select a schematic file or paste content first.', true);
+            setDialogSchemResult('Uploading and saving schematic…');
+            socket.emit('upload-schematic', schemDlgState.agent, {
+                content,
+                filename: schemDlgState.filename || '',
+            }, res => {
+                if (res?.error) {
+                    setDialogSchemStatus('Upload failed', true);
+                    return setDialogSchemResult(res.error, true);
+                }
+                setDialogSchemStatus(`Saved ${res.fileName}`);
+                setDialogSchemResult(formatPreviewText(res, 'Uploaded & saved'));
+                refreshDialogSavedSchematics();
+                if (schematicOpen[schemDlgState.agent]) refreshSavedSchematics(schemDlgState.agent);
+            });
+        }
+
+        function buildDialogSchematic() {
+            const content = currentDialogContent();
+            if (!content) return setDialogSchemResult('Select a schematic file or paste content first.', true);
+            setDialogSchemStatus(`Building with ${schemDlgState.agent}…`);
+            setDialogSchemResult('Building schematic in world…');
+            socket.emit('build-schematic', schemDlgState.agent, {
+                content,
+                filename: schemDlgState.filename || '',
+                forcePhysical: !!byId('schemDlgPhysical')?.checked,
+            }, res => {
+                if (res?.error) {
+                    setDialogSchemStatus('Build failed', true);
+                    return setDialogSchemResult(res.error, true);
+                }
+                setDialogSchemStatus(res?.success ? 'Build done' : 'Build stopped', !res?.success);
+                setDialogSchemResult(res?.summary || 'Build finished.', !res?.success);
+                refreshDialogSavedSchematics();
+                if (schematicOpen[schemDlgState.agent]) refreshSavedSchematics(schemDlgState.agent);
             });
         }
 

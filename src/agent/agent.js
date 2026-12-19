@@ -10,6 +10,7 @@ import { containsLegacyCommand, parseLegacyCommand, parseCommandBlock, formatCom
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
+import { applyMinecraftHint } from './minecraft_lingo.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { speak } from './speak.js';
@@ -273,6 +274,9 @@ export class Agent {
         // Now translate the message
         message = await handleEnglishTranslation(message);
         console.log('received message from', source, ':', message);
+        if (!self_prompt && !from_other_bot) {
+            message = applyMinecraftHint(message);
+        }
 
         const checkInterrupt = () => this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up;
         
