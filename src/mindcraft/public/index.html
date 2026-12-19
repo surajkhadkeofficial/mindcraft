@@ -421,6 +421,14 @@
             overflow: auto;
         }
         .cmd-result.error { color: var(--red); }
+        .schem-panel { padding: 4px 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+        .schem-panel[hidden] { display: none; }
+        .schem-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .schem-bar select { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+        .schem-text { width: 100%; min-height: 110px; max-height: 260px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; box-sizing: border-box; }
+        .schem-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+        .schem-actions .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+        .schem-opt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
 
         .message-row { display: flex; gap: 6px; padding: 6px 8px 8px; }
         .message-row input { flex: 1; }
@@ -1067,6 +1075,37 @@
                             <div class="cmd-list" data-part="cmdList"></div>
                             <form class="cmd-form" data-part="cmdForm" hidden onsubmit='event.preventDefault(); runCommand(${q})'></form>
                             <pre class="cmd-result" data-part="cmdResult" hidden></pre>
+                        </div>
+                    </div>
+                    <div class="section">
+                        <button class="inv-toggle" aria-expanded="${!!schematicOpen[agent.name]}" data-part="schemToggle" onclick='toggleSchematic(${q})'>
+                            <span class="chev">▸</span> ${toggleIcon('brick', agent.name)} Schematic <span class="meta" data-part="schemMeta">${esc(schematicFile[agent.name] || '')}</span>
+                        </button>
+                        <div class="schem-panel" data-part="schemPanel" ${schematicOpen[agent.name] ? '' : 'hidden'}>
+                            <div class="schem-bar">
+                                <input type="file" data-part="schemFileInput" hidden accept=".json,.schem,.litematic,.schematic,.mcfunction,.txt" onchange='loadSchematicUpload(${q}, this)'>
+                                <button type="button" onclick='agentEl(${q}, "schemFileInput").click()'>Upload File</button>
+                                <select data-part="schemSaved" onchange='pickSavedSchematic(${q}, this.value)'>
+                                    <option value="">Saved schematics…</option>
+                                </select>
+                                <button type="button" class="quiet" onclick='refreshSavedSchematics(${q})'>Refresh</button>
+                            </div>
+                            <textarea class="schem-text" data-part="schemText" spellcheck="false"
+                                placeholder="Paste schematic JSON, blueprint JSON, /setblock or /fill commands (.mcfunction), or drop a .json / .schem / .litematic / .schematic file here…"
+                                oninput='saveSchematicDraft(${q}, this.value)'
+                                ondragover='event.preventDefault()'
+                                ondrop='dropSchematicFile(${q}, event)'>${esc(schematicDraft[agent.name] || '')}</textarea>
+                            <div class="schem-actions">
+                                <label class="schem-opt" title="Build block-by-block physically instead of fast /fill and /setblock commands">
+                                    <input type="checkbox" data-part="schemPhysical" ${schematicPhysical[agent.name] ? 'checked' : ''} onchange='schematicPhysical[${q}] = this.checked'> Physical mode
+                                </label>
+                                <div class="btns">
+                                    <button type="button" class="quiet" onclick='clearSchematicDraft(${q})'>Clear</button>
+                                    <button type="button" onclick='previewPastedSchematic(${q})'>Preview</button>
+                                    <button type="button" class="primary" ${disabled} onclick='buildPastedSchematic(${q})'>Build Schematic</button>
+                                </div>
+                            </div>
+                            <pre class="cmd-result" data-part="schemResult" hidden></pre>
                         </div>
                     </div>
                     <div class="section">
@@ -1931,6 +1970,134 @@
                 if (!out) return;
                 out.classList.toggle('error', !!res?.error);
                 out.textContent = res?.error || res?.result || `${command.name} finished.`;
+            });
+        }
+
+        // ---- pasted / uploaded schematics ----
+        const schematicOpen = {};
+        const schematicDraft = {};
+        const schematicFile = {};
+        const schematicPhysical = {};
+
+        function toggleSchematic(n) {
+            schematicOpen[n] = !schematicOpen[n];
+            const panel = agentEl(n, 'schemPanel');
+            if (panel) panel.hidden = !schematicOpen[n];
+            agentEl(n, 'schemToggle')?.setAttribute('aria-expanded', String(schematicOpen[n]));
+            if (schematicOpen[n]) refreshSavedSchematics(n);
+        }
+
+        function saveSchematicDraft(n, value) {
+            schematicDraft[n] = value;
+        }
+
+        function clearSchematicDraft(n) {
+            schematicDraft[n] = '';
+            schematicFile[n] = '';
+            const ta = agentEl(n, 'schemText');
+            if (ta) ta.value = '';
+            const meta = agentEl(n, 'schemMeta');
+            if (meta) meta.textContent = '';
+            const out = agentEl(n, 'schemResult');
+            if (out) { out.hidden = true; out.textContent = ''; out.classList.remove('error'); }
+        }
+
+        function setSchematicResult(n, text, isError = false) {
+            const out = agentEl(n, 'schemResult');
+            if (!out) return;
+            out.hidden = false;
+            out.classList.toggle('error', isError);
+            out.textContent = text;
+        }
+
+        function refreshSavedSchematics(n) {
+            const sel = agentEl(n, 'schemSaved');
+            if (!sel) return;
+            socket.emit('list-schematics', n, res => {
+                if (!sel.isConnected) return;
+                const files = res?.files || [];
+                sel.innerHTML = `<option value="">Saved schematics (${files.length})…</option>` +
+                    files.map(f => {
+                        const dims = f.size ? `${f.size.x}x${f.size.y}x${f.size.z}` : '';
+                        const label = [f.title, f.category, dims, f.blocks ? `${f.blocks} blocks` : ''].filter(Boolean).join(' · ');
+                        return `<option value="${esc(f.name)}">${esc(label)}</option>`;
+                    }).join('');
+            });
+        }
+
+        function pickSavedSchematic(n, fileName) {
+            if (!fileName) return;
+            setSchematicResult(n, `Loading ${fileName}…`);
+            socket.emit('load-schematic-file', n, fileName, res => {
+                if (res?.error) return setSchematicResult(n, res.error, true);
+                schematicDraft[n] = res.content;
+                schematicFile[n] = res.name;
+                const ta = agentEl(n, 'schemText');
+                if (ta) ta.value = res.content;
+                const meta = agentEl(n, 'schemMeta');
+                if (meta) meta.textContent = res.name;
+                previewPastedSchematic(n);
+            });
+        }
+
+        function readSchematicFileObj(n, file) {
+            if (!file) return;
+            schematicFile[n] = file.name;
+            const meta = agentEl(n, 'schemMeta');
+            if (meta) meta.textContent = file.name;
+            const isBinary = /\.(schem|litematic|schematic)$/i.test(file.name);
+            const reader = new FileReader();
+            reader.onload = ev => {
+                const content = String(ev.target.result || '');
+                schematicDraft[n] = content;
+                const ta = agentEl(n, 'schemText');
+                if (ta) ta.value = isBinary ? content : content;
+                previewPastedSchematic(n);
+            };
+            if (isBinary) reader.readAsDataURL(file);
+            else reader.readAsText(file);
+        }
+
+        function loadSchematicUpload(n, input) {
+            const file = input.files?.[0];
+            readSchematicFileObj(n, file);
+            input.value = '';
+        }
+
+        function dropSchematicFile(n, event) {
+            event.preventDefault();
+            const file = event.dataTransfer?.files?.[0];
+            if (file) readSchematicFileObj(n, file);
+        }
+
+        function previewPastedSchematic(n) {
+            const content = (agentEl(n, 'schemText')?.value ?? schematicDraft[n] ?? '').trim();
+            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or upload a schematic file first.', true);
+            setSchematicResult(n, 'Validating schematic…');
+            socket.emit('preview-schematic', { content, filename: schematicFile[n] || '' }, res => {
+                if (res?.error) return setSchematicResult(n, res.error, true);
+                const mats = (res.topMaterials || []).map(([k, v]) => `${k}: ${v}`).join(', ');
+                setSchematicResult(
+                    n,
+                    `Ready: ${res.meta?.title || 'Schematic'} (${res.meta?.category || 'imported'}, ${res.meta?.style || ''})\n` +
+                    `Size: ${res.size?.x} x ${res.size?.y} x ${res.size?.z} | Blocks: ${res.totalPlacedBlocks} | Commands: ${res.commands} (${res.fills} /fill + ${res.singles} /setblock)\n` +
+                    (mats ? `Top materials: ${mats}` : '')
+                );
+            });
+        }
+
+        function buildPastedSchematic(n) {
+            const content = (agentEl(n, 'schemText')?.value ?? schematicDraft[n] ?? '').trim();
+            if (!content) return setSchematicResult(n, 'Paste schematic JSON, commands, or upload a schematic file first.', true);
+            setSchematicResult(n, 'Building schematic in world…');
+            socket.emit('build-schematic', n, {
+                content,
+                filename: schematicFile[n] || '',
+                forcePhysical: !!schematicPhysical[n],
+            }, res => {
+                if (res?.error) return setSchematicResult(n, res.error, true);
+                setSchematicResult(n, res?.summary || 'Build finished.', !res?.success);
+                refreshSavedSchematics(n);
             });
         }
 

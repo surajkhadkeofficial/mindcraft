@@ -22,7 +22,7 @@ class MindServerProxy {
         if (this.connected) return;
         
         this.name = name;
-        this.socket = io(`http://localhost:${port}`);
+        this.socket = io(`http://127.0.0.1:${port}`);
 
         await new Promise((resolve, reject) => {
             this.socket.on('connect', resolve);
@@ -123,6 +123,54 @@ class MindServerProxy {
                 callback(vision ? await vision.getViewFrame() : { status: 'view loading' });
             } catch (error) {
                 callback({ status: `view failed: ${error.message}` });
+            }
+        });
+
+        this.socket.on('build-schematic', async (payload, callback) => {
+            try {
+                if (!this.agent?.bot) return callback?.({ error: 'Agent not ready.' });
+                const { parseAnySchematic } = await import('./building/schematic_parser.js');
+                const { constructSchematicInWorld } = await import('./building/schematic_builder.js');
+                const { promises: fs } = await import('fs');
+                const path = await import('path');
+
+                const schematic = await parseAnySchematic(
+                    payload?.content,
+                    payload?.filename || '',
+                    this.agent.bot.version || '1.21.11'
+                );
+
+                const dir = path.resolve(`./bots/${this.agent.name}/schematics`);
+                await fs.mkdir(dir, { recursive: true });
+                const slug = String(schematic.meta?.title || 'pasted')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '')
+                    .slice(0, 40) || 'pasted';
+                const savedPath = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}_${slug}.json`);
+                await fs.writeFile(savedPath, JSON.stringify({ schematic }, null, 2), 'utf8');
+
+                let buildResult = null;
+                const actionRes = await this.agent.actions.runAction('action:buildSchematic', async () => {
+                    buildResult = await constructSchematicInWorld(this.agent.bot, schematic, {
+                        forcePhysical: !!payload?.forcePhysical,
+                    });
+                }, { timeout: 10 });
+
+                callback?.({
+                    success: !!buildResult?.built,
+                    summary: buildResult?.built
+                        ? `Built "${schematic.meta?.title}" (${schematic.size.x}x${schematic.size.y}x${schematic.size.z}, ${schematic.totalPlacedBlocks} blocks) in ${buildResult.elapsedSec}s.`
+                        : `Build stopped (${buildResult?.interrupted ? 'interrupted' : 'failed'}).`,
+                    meta: schematic.meta,
+                    size: schematic.size,
+                    totalPlacedBlocks: schematic.totalPlacedBlocks,
+                    elapsedSec: buildResult?.elapsedSec,
+                    savedPath,
+                    output: actionRes?.message,
+                });
+            } catch (err) {
+                callback?.({ error: err?.message || String(err) });
             }
         });
 

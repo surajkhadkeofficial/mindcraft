@@ -147,12 +147,32 @@
     
         [
             {"role": "user", "content": "poppy: build a cobblestone house"},
-            {"role": "assistant", "content": "Sure, I'll to build a small cobblestone house where I am.\n```command\n{\"name\": \"newAction\", \"params\": {\"prompt\": \"Build a cobblestone house with a door, furnishings, and window.\"}}\n```"}
+            {"role": "assistant", "content": "Designing a detailed cobblestone house schematic and building it now!\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"A detailed cobblestone and timber house with a pitched roof, framed windows, porch, chimney, and cozy interior\"}}\n```"}
         ],
-    
+
         [
-            {"role": "user", "content": "zib: build a dirt tower"},
-            {"role": "assistant", "content": "Sure.\n```command\n{\"name\": \"newAction\", \"params\": {\"prompt\": \"Build a dirt tower 5 tall.\"}}\n```"}
+            {"role": "user", "content": "zib: build a house"},
+            {"role": "assistant", "content": "On it—creating an architectural house schematic and building it here!\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"A well-proportioned furnished house with stone foundation, timber framing, overhanging pitched roof, glazed windows, front porch, and warm interior lighting\"}}\n```"}
+        ],
+
+        [
+            {"role": "user", "content": "maya: build a modern glass villa"},
+            {"role": "assistant", "content": "Designing a modern glass villa schematic now.\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"A modern multi-level quartz and dark oak villa with panoramic glass walls, rooftop terrace, balcony, and sleek interior\"}}\n```"}
+        ],
+
+        [
+            {"role": "user", "content": "alex: build a wheat farm"},
+            {"role": "assistant", "content": "Designing an irrigated wheat farm schematic with water channels, borders, lanterns, and storage!\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"An irrigated wheat crop farm with central covered water source, raised stone brick border, corner lantern posts, composter, and harvest chest\"}}\n```"}
+        ],
+
+        [
+            {"role": "user", "content": "sam: build a medieval watchtower"},
+            {"role": "assistant", "content": "Designing a detailed medieval stone watchtower schematic with spiral stairs and conical roof!\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"A tall cylindrical medieval stone watchtower with deepslate battlements, conical roof, spiral staircase, and beacon lantern\"}}\n```"}
+        ],
+
+        [
+            {"role": "user", "content": "kai: build a stone bridge"},
+            {"role": "assistant", "content": "Designing an arched stone bridge schematic with railings and lanterns!\n```command\n{\"name\": \"buildSchematic\", \"params\": {\"prompt\": \"An arched stone brick bridge with oak plank deck, stone wall railings, and lantern posts\"}}\n```"}
         ],
     
         [

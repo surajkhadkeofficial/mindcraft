@@ -7003,3 +7003,38 @@ export function standsOpen(bot, block) {
     const along_x = (facing === 'north' || facing === 'south') !== (open === true);
     return frame_x ? !along_x : along_x;
 }
+
+export async function buildSchematic(bot, prompt='a detailed cozy timber house', schematicFile=null) {
+    /**
+     * Design and construct any house, farm (crop, greenhouse, sugarcane, bamboo, animal barn, mob farm), or custom structure (watchtower, bridge, windmill, castle, fountain) from a description or existing schematic file.
+     * @param {MinecraftBot} bot, reference to the minecraft bot.
+     * @param {string} prompt, description of the house, farm, or structure to design from imagination.
+     * @param {string} schematicFile, optional path to an existing schematic file (.json, .schem, .litematic, .mcfunction) to build.
+     * @returns {Promise<boolean>} true if the schematic was built, false otherwise.
+     * @example
+     * await skills.buildSchematic(bot, "irrigated wheat farm with lantern posts and chest");
+     **/
+    const [{ designHouseSchematic, loadSchematicFromFile }, { constructSchematicInWorld, chooseSiteOrientation }] = await Promise.all([
+        import('../building/schematic_designer.js'),
+        import('../building/schematic_builder.js'),
+    ]);
+
+    let schematic;
+    if (schematicFile) {
+        schematic = await loadSchematicFromFile(schematicFile, bot.version || '1.21.11');
+    } else {
+        const preferredEntrance = chooseSiteOrientation(bot);
+        const designed = await designHouseSchematic(prompt, {
+            version: bot.version || '1.21.11',
+            biome: world.getBiomeName(bot),
+            gamemode: bot.game?.gameMode,
+            preferredEntrance,
+            forceEntrance: preferredEntrance,
+        });
+        schematic = designed.schematic;
+        log(bot, `Saved schematic "${schematic.meta.title}" to ${designed.filePath}`);
+    }
+
+    const res = await constructSchematicInWorld(bot, schematic);
+    return !!res?.built;
+}

@@ -4,7 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
-import { readFileSync } from 'fs';
+import { readFileSync, promises as fs } from 'fs';
 import { profileDefaults } from '../utils/profiles.js';
 import { startFirehose, resumeFirehose, firehoseInfo, logEvent, firehosePage, savedFirehosePage } from './firehose.js';
 import * as sessions from './sessions.js';
@@ -189,7 +189,7 @@ export function logoutAgent(agentName) {
 export function createMindServer(host_public = false, port = 8080, options = {}) {
     const app = express();
     server = http.createServer(app);
-    io = new Server(server);
+    io = new Server(server, { maxHttpBufferSize: 10 * 1024 * 1024 });
     // options: bots_dir and sessions_dir put the working copy and the saves somewhere else, autosave_ms is how
     // often autosave saves, and agent_control stands in for what starts and stops agent processes
     sessions.setDirs({ bots: options.bots_dir, sessions: options.sessions_dir });
@@ -538,6 +538,88 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             agent.socket.emit('run-command', from || 'ADMIN', rest, (res) => callback?.(res));
         });
 
+        // lists saved schematics for an agent (in bots/<name>/schematics/)
+        socket.on('list-schematics', async (agentName, callback) => {
+            try {
+                if (typeof agentName !== 'string' || !agentName || /[\\/]/.test(agentName) || agentName === '..') {
+                    return callback?.({ error: 'Invalid agent name.' });
+                }
+                const dir = path.join(sessions.dirs.bots, agentName, 'schematics');
+                const entries = await fs.readdir(dir).catch(() => []);
+                const files = [];
+                for (const file of entries.filter(f => f.endsWith('.json')).sort().reverse().slice(0, 30)) {
+                    try {
+                        const raw = await fs.readFile(path.join(dir, file), 'utf8');
+                        const parsed = JSON.parse(raw);
+                        const sch = parsed.schematic || parsed;
+                        files.push({
+                            name: file,
+                            title: sch.meta?.title || file.replace(/\.json$/, ''),
+                            category: sch.meta?.category || 'schematic',
+                            style: sch.meta?.style || '',
+                            blocks: sch.totalPlacedBlocks ?? sch.blocks?.length ?? 0,
+                            size: sch.size || null,
+                        });
+                    } catch {
+                        files.push({ name: file, title: file, category: 'json', style: '', blocks: 0, size: null });
+                    }
+                }
+                callback?.({ files });
+            } catch (err) {
+                callback?.({ error: err.message });
+            }
+        });
+
+        // reads a saved schematic JSON file back into the dashboard paste editor
+        socket.on('load-schematic-file', async (agentName, fileName, callback) => {
+            try {
+                if (typeof agentName !== 'string' || !agentName || /[\\/]/.test(agentName) || agentName === '..') {
+                    return callback?.({ error: 'Invalid agent name.' });
+                }
+                const safeFile = path.basename(String(fileName || ''));
+                if (!safeFile.endsWith('.json')) return callback?.({ error: 'Invalid schematic filename.' });
+                const content = await fs.readFile(path.join(sessions.dirs.bots, agentName, 'schematics', safeFile), 'utf8');
+                callback?.({ name: safeFile, content });
+            } catch (err) {
+                callback?.({ error: err.message });
+            }
+        });
+
+        // validates and previews pasted/uploaded schematic text or binary NBT before building
+        socket.on('preview-schematic', async (payload, callback) => {
+            try {
+                const { parseAnySchematic } = await import('../agent/building/schematic_parser.js');
+                const { compressPhaseToCommands } = await import('../agent/building/schematic_compiler.js');
+                const sch = await parseAnySchematic(payload?.content, payload?.filename || '', payload?.version || '1.21.11');
+                let fills = sch.clearBox ? 1 : 0;
+                let singles = 0;
+                for (const phase of [0, 1, 2, 3]) {
+                    const c = compressPhaseToCommands(sch.blocks, phase);
+                    fills += c.fills.length;
+                    singles += c.singles.length;
+                }
+                callback?.({
+                    success: true,
+                    meta: sch.meta,
+                    size: sch.size,
+                    totalPlacedBlocks: sch.totalPlacedBlocks,
+                    commands: fills + singles,
+                    fills,
+                    singles,
+                    topMaterials: Object.entries(sch.materialCounts || {}).sort((a, b) => b[1] - a[1]).slice(0, 8),
+                });
+            } catch (err) {
+                callback?.({ error: err.message });
+            }
+        });
+
+        // sends a pasted/uploaded schematic to an in-game agent to construct immediately
+        socket.on('build-schematic', (agentName, payload, callback) => {
+            const agent = agent_connections[agentName];
+            if (!agent?.socket || !agent.in_game) return callback?.({ error: `${agentName} is not in game.` });
+            agent.socket.emit('build-schematic', payload ?? {}, (res) => callback?.(res));
+        });
+
         // switches one of an agent's modes. it is kept in the agent's profile here too, so a restart does not undo it
         socket.on('set-mode', (agentName, mode_name, on, callback) => {
             const agent = agent_connections[agentName];
@@ -667,9 +749,9 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     if (host_public) {
         console.log('Public hosting not supported yet. Using localhost.');
     }
-    const host = 'localhost';
+    const host = '127.0.0.1';
     server.listen(port, host, () => {
-        console.log(`MindServer running at http://localhost:${port}`);
+        console.log(`MindServer running at http://${host}:${port} (http://localhost:${port})`);
     });
 
     return server;

@@ -1,6 +1,9 @@
 import * as skills from '../library/skills.js';
+import * as world from '../library/world.js';
 import settings from '../settings.js';
 import { serverProxy } from '../mindserver_proxy.js';
+import { designHouseSchematic, loadSchematicFromFile } from '../building/schematic_designer.js';
+import { constructSchematicInWorld, chooseSiteOrientation } from '../building/schematic_builder.js';
 import { resolveTarget, findTarget, CHEST, FURNACE, BED, ATTACKED, VILLAGER, USED_ON, DESTINATION, LOOKED_AT, FOLLOWED } from './target.js';
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -506,6 +509,37 @@ export const actionsList = [
         perform: runAsAction(async (agent) => {
             await skills.goToSurface(agent.bot);
         })
+    },
+    {
+        name: '!buildSchematic',
+        description: 'Design and build any house, working farm (crop, greenhouse, sugarcane, bamboo, melon, cactus, tree, animal barn, mob farm), or custom structure (watchtower, bridge, castle, windmill, fountain, temple, statue, portal, warehouse) from an imagination prompt into a 3D schematic and construct it fast—or load a .json/.schem/.litematic/.mcfunction schematic file.',
+        params: {
+            'prompt': { type: 'string', description: 'What to design and build, e.g. "cozy medieval timber house", "irrigated wheat and carrot farm", "stone watchtower with spiral stairs", or "arched stone bridge".' },
+            'schematic_file': { type: 'string', description: 'Optional path to an existing schematic file (.json, .schem, .litematic, .schematic, .mcfunction) to build directly.', optional: true, default: '' }
+        },
+        perform: runAsAction(async (agent, prompt, schematic_file) => {
+            const bot = agent.bot;
+            let schematic;
+            let savedPath = '';
+            if (schematic_file && schematic_file.trim()) {
+                schematic = await loadSchematicFromFile(schematic_file.trim(), bot.version || '1.21.11');
+            } else {
+                const preferredEntrance = chooseSiteOrientation(bot);
+                const designed = await designHouseSchematic(prompt, {
+                    agentName: agent.name,
+                    model: agent.prompter?.code_model,
+                    version: bot.version || '1.21.11',
+                    biome: world.getBiomeName(bot),
+                    gamemode: bot.game?.gameMode,
+                    preferredEntrance,
+                    forceEntrance: preferredEntrance,
+                });
+                schematic = designed.schematic;
+                savedPath = designed.filePath;
+                skills.log(bot, `Designed schematic "${schematic.meta.title}" (${schematic.meta.category}, ${schematic.meta.style}, ${schematic.totalPlacedBlocks} blocks)${savedPath ? ` -> ${savedPath}` : ''}.`);
+            }
+            await constructSchematicInWorld(bot, schematic);
+        }, false, 10)
     },
     {
         name: '!useOn',
